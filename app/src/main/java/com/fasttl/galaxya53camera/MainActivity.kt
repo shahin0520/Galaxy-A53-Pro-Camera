@@ -66,6 +66,8 @@ class MainActivity : Activity() {
     private var exposureIndex = 0
     private var exposureRange = Range(0, 0)
     private var isCapturing = false
+    private var cameraOpening = false
+    private var previewSurface: Surface? = null
 
     private val permissionLauncher = registerForActivityResultCompat()
 
@@ -186,24 +188,28 @@ class MainActivity : Activity() {
     }
 
     private fun openCamera() {
-        if (isFinishing || !preview.isAvailable) return
+        if (isFinishing || !preview.isAvailable || cameraDevice != null || cameraOpening) return
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
         if (!chooseCamera()) { status.text = "CAMERA NOT AVAILABLE"; return }
         try {
             if (!cameraLock.tryAcquire(2500, TimeUnit.MILLISECONDS)) return
+            cameraOpening = true
             cameraManager.openCamera(cameraId!!, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    cameraOpening = false
                     cameraLock.release()
                     cameraDevice = camera
                     createSession()
                 }
-                override fun onDisconnected(camera: CameraDevice) { cameraLock.release(); camera.close(); cameraDevice = null }
+                override fun onDisconnected(camera: CameraDevice) { cameraOpening = false; cameraLock.release(); camera.close(); cameraDevice = null }
                 override fun onError(camera: CameraDevice, error: Int) {
+                    cameraOpening = false
                     cameraLock.release(); camera.close(); cameraDevice = null
                     runOnUiThread { status.text = "CAMERA ERROR: $error" }
                 }
             }, cameraHandler)
         } catch (e: Exception) {
+            cameraOpening = false
             if (cameraLock.availablePermits() == 0) cameraLock.release()
             status.text = "OPEN FAILED: ${e.message}"
         }
@@ -214,7 +220,8 @@ class MainActivity : Activity() {
         val texture = preview.surfaceTexture ?: return
         try {
             texture.setDefaultBufferSize(previewSize.width, previewSize.height)
-            val previewSurface = Surface(texture)
+            previewSurface?.release()
+            previewSurface = Surface(texture)
             imageReader?.close()
             imageReader = ImageReader.newInstance(jpegSize.width, jpegSize.height, android.graphics.ImageFormat.JPEG, 2).also { reader ->
                 reader.setOnImageAvailableListener({ source ->
@@ -229,10 +236,10 @@ class MainActivity : Activity() {
                 }, cameraHandler)
             }
             val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
-            builder.addTarget(previewSurface)
+            builder.addTarget(previewSurface!!)
             applyQualityControls(builder, still = false)
             previewRequestBuilder = builder
-            device.createCaptureSession(listOf(previewSurface, imageReader!!.surface), object : CameraCaptureSession.StateCallback() {
+            device.createCaptureSession(listOf(previewSurface!!, imageReader!!.surface), object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
                     session = s
                     updateRepeating()
@@ -303,6 +310,7 @@ class MainActivity : Activity() {
     private fun focusAt(x: Float, y: Float) {
         val device = cameraDevice ?: return
         val s = session ?: return
+        val targetSurface = previewSurface ?: return
         val c = characteristics ?: return
         val rect = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
         val crop = previewRequestBuilder?.build()?.get(CaptureRequest.SCALER_CROP_REGION) ?: rect
@@ -315,7 +323,7 @@ class MainActivity : Activity() {
             min(crop.right, sensorX+half), min(crop.bottom, sensorY+half))
         try {
             val b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
-            b.addTarget(Surface(preview.surfaceTexture))
+            b.addTarget(targetSurface)
             applyQualityControls(b, false)
             b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(android.hardware.camera2.params.MeteringRectangle(focusRect, 1000)))
             b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(android.hardware.camera2.params.MeteringRectangle(focusRect, 1000)))
@@ -420,7 +428,7 @@ class MainActivity : Activity() {
     }
 
     private fun closeCamera() {
-        try { session?.close(); session = null; cameraDevice?.close(); cameraDevice = null; imageReader?.close(); imageReader = null } catch (_: Exception) {}
+        try { session?.close(); session = null; cameraDevice?.close(); cameraDevice = null; imageReader?.close(); imageReader = null; previewSurface?.release(); previewSurface = null; cameraOpening = false } catch (_: Exception) {}
     }
 
     override fun onPause() { closeCamera(); super.onPause() }
