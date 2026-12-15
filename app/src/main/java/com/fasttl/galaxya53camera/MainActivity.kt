@@ -13,6 +13,7 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.media.Image
 import android.media.ImageReader
@@ -314,8 +315,8 @@ class MainActivity : Activity() {
         val c = characteristics ?: return
         val rect = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
         val crop = previewRequestBuilder?.build()?.get(CaptureRequest.SCALER_CROP_REGION) ?: rect
-        val nx = (x / max(1f, preview.width)).coerceIn(0f, 1f)
-        val ny = (y / max(1f, preview.height)).coerceIn(0f, 1f)
+        val nx = (x / max(1f, preview.width.toFloat())).coerceIn(0f, 1f)
+        val ny = (y / max(1f, preview.height.toFloat())).coerceIn(0f, 1f)
         val sensorX = crop.left + (nx * crop.width()).toInt()
         val sensorY = crop.top + (ny * crop.height()).toInt()
         val half = min(100, min(crop.width(), crop.height()) / 8)
@@ -347,7 +348,7 @@ class MainActivity : Activity() {
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             b.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_START)
             s.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
-                override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CameraCaptureSession.CaptureFailure) {
+                override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
                     isCapturing = false
                     runOnUiThread { Toast.makeText(this@MainActivity, "Capture failed: ${failure.reason}", Toast.LENGTH_LONG).show() }
                 }
